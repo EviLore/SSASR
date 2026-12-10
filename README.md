@@ -74,9 +74,7 @@ flowchart LR
 
 | Model Variant | Training Data | Trainable Params | Set5 PSNR / SSIM | Set14 PSNR / SSIM | BSD100 PSNR / SSIM | Pooled (N=119) ΔPSNR / ΔSSIM | Key Takeaway |
 |---|---|---:|---:|---:|---:|---:|---|
-| Legacy notebook buggy wrapper | — | — | 26.84 / 0.7125 | 25.12 / 0.6227 | 25.16 / 0.5913 | `-2.86 dB` / `-0.1550` | Missing `sub_mean`/`add_mean` + `[0, 1]` input bug |
-| Legacy v1 untrained (fixed RCAN) | — | 0 | 31.50 / 0.8876 | 28.08 / 0.7777 | 27.37 / 0.7355 | `-0.46 dB` / `-0.0083` | Untrained multiplicative scaling hurts real RCAN |
-| **Official `RCAN_BIX4` (fixed)** | DIV2K (800) | 15.59M | 32.6509 / 0.9003 | 28.8558 / 0.7885 | 27.7495 / 0.7432 | baseline (`0.0000`) | Matches ECCV 2018 paper |
+| **Official `RCAN_BIX4`** (baseline) | DIV2K (800) | 15.59M | 32.6509 / 0.9003 | 28.8558 / 0.7885 | 27.7495 / 0.7432 | baseline (`0.0000`) | Exact ECCV 2018 paper baseline |
 | `SSASR v2` (MSE-heavy, frozen) | DIV2K_val (90) | 0.47M (2.95%) | 32.6531 / 0.9003 | 28.8659 / 0.7884 | 27.7585 / 0.7431 | `+0.0088` / `-0.00014` | Heavy MSE lifts PSNR (`114/119`) but smooths SSIM |
 | `SSASR v2.1` (+SSIM & HR bridge) | DIV2K_val (90) | 0.48M (2.97%) | 32.6535 / 0.9005 | 28.8658 / 0.7889 | 27.7591 / 0.7437 | `+0.0093` / `+0.00049` | Pareto-calibrated loss lifts both PSNR & SSIM |
 | **`SSASR v3 Stage-1`** (SW-MSA, frozen) | DIV2K_train (800) | 1.06M (6.38%) | **32.6540 / 0.9005** | 28.8626 / **0.7893** | 27.7580 / **0.7443** | `+0.0080` / **`+0.00103`** | 100% frozen RCAN; **118/119 SSIM wins** |
@@ -84,14 +82,12 @@ flowchart LR
 
 ---
 
-## Engineering Notes: Auditing & Productionizing the Original Prototype
+## Key Engineering & Design Decisions
 
-This repository originally started as a graduate coursework exploration (Harvard Extension School CSCI E-82) in Google Colab notebooks (preserved in the repo root for provenance). Refactoring it into a rigorous, reproducible codebase uncovered and resolved four subtle ML engineering pitfalls:
-
-1. **Normalization & Scale Mismatch (`-3.7` to `-5.8 dB`)**: Official `RCAN_BIX4.pt` expects `[0, 255]` inputs shifted by `sub_mean` (`[-114.44, -111.46, -103.02]`), whereas the original wrapper omitted `MeanShift` and fed `[0, 1]` tensors.
-2. **Untrained Evaluation Artifact**: The original notebook's final evaluation cell instantiated a fresh `AttentionAugmentedRCAN` without training; the apparent gain came from random scaling partially compensating for the `[0, 1]` bug.
-3. **Feature Scale & Residual Overshoot**: RCAN's internal feature standard deviations vary sharply by depth (`head ≈ 18.9`, `body ≈ 7.7`). Adding per-level `GroupNorm`, calibrated residual scales, and zero-initialized output projections stabilized optimization from epoch 1.
-4. **PSNR–SSIM Trade-off & Patch-Bank Overfitting**: Adding a calibrated differentiable Y-SSIM + edge-gradient term flipped SSIM from negative to a 97.5–99.2% win rate, and switching Stage-2 fine-tuning to single-pass fresh-patch rounds eliminated patch-bank overfitting while doubling held-out PSNR gains.
+1. **Exact Pretrained Feature Parity (`ssasr/models/rcan.py`)**: Implements the full ECCV 2018 `RCAN` with `MeanShift` (`sub_mean`/`add_mean`) on `[0, 255]` RGB inputs and `strict=True` weight loading, ensuring an apples-to-apples comparison against the published baseline.
+2. **Per-Level Normalization & Identity Initialization (`ssasr/models/attention.py`)**: RCAN's internal feature scales vary widely across depth (`head` std ≈ 18.9 vs. `body` std ≈ 7.7). Applying per-level `GroupNorm`, calibrated residual scaling, and zero-initialized modulation/refinement heads guarantees exact `0.00e+00` identity at step 0 and stable convergence from epoch 1.
+3. **Pareto-Calibrated Multi-Objective Loss (`ssasr/losses.py`)**: Pure MSE optimization raised PSNR at the expense of fine-texture SSIM; pairing Charbonnier + calibrated MSE with differentiable Y-SSIM, edge-gradient loss, downscale cycle-consistency, and Sobel difficulty alignment lifted both metrics simultaneously (97.5–99.2% SSIM win rate).
+4. **Fast Two-Stage Training on Consumer Hardware (`ssasr/train.py`, `ssasr/data.py`)**: Streaming O(1)-RAM patch extraction handles all 800 2K `DIV2K_train` images under 50 MB RAM, while frozen-prefix caching (`head + RG 0..7`) + single-pass fresh-patch rounds in Stage 2 prevent patch-bank overfitting and accelerate joint fine-tuning by ~5× on Apple Silicon MPS.
 
 ---
 
@@ -113,7 +109,7 @@ SSASR/
 ├── tests/
 │   └── test_ssasr.py              # 8 unit tests (RCAN parity, identity init, SW-MSA padding, Stage-2 grads, metrics)
 ├── results/                       # JSON evaluation reports, summary plots, and visual comparisons
-└── *.ipynb / *.pdf                # Original CSCI E-82 coursework notebooks preserved for reference
+└── *.ipynb / *.pdf                # Early exploratory notebooks
 ```
 
 ---
