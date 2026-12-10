@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SSASR — Interactive 4× Super-Resolution &amp; 3D Attention Lab</title>
+    <meta
+      name="description"
+      content="Interactive 4x super-resolution inspector comparing Bicubic, Official RCAN, and SSASR with 8x pixel loupe, Three.js 3D self-supervised attention relief, and live browser ONNX upscaling."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header id="topbar" class="glass">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-title">SSASR</span>
+        <span class="brand-pill">4× Super-Resolution · RCAN + W-MSA / SW-MSA</span>
+      </div>
+
+      <nav class="mode-tabs" role="tablist">
+        <button class="mode-tab active" data-mode="compare" role="tab">2D Compare &amp; Loupe</button>
+        <button class="mode-tab" data-mode="terrain" role="tab">3D Attention Terrain</button>
+        <button class="mode-tab" data-mode="onnx" role="tab">
+          Live 4× Upscaler <span class="onnx-tag">ONNX</span>
+        </button>
+      </nav>
+
+      <a class="repo-link" href="https://github.com/EviLore/SSASR" target="_blank" rel="noopener">
+        GitHub ↗
+      </a>
+    </header>
+
+    <main id="workspace">
+      <!-- Left Sidebar: Pooled Stats & Curated Scene Gallery -->
+      <aside id="sidebar" class="glass">
+        <div class="kpi-strip">
+          <div class="kpi-title">Held-Out Benchmarks (N = 119)</div>
+          <div class="kpi-grid">
+            <div>
+              <span class="kpi-lbl">PSNR Wins</span>
+              <span id="stat-psnr-wins" class="kpi-val">105/119</span>
+            </div>
+            <div>
+              <span class="kpi-lbl">SSIM Wins</span>
+              <span id="stat-ssim-wins" class="kpi-val">116/119</span>
+            </div>
+            <div>
+              <span class="kpi-lbl">Mean ΔPSNR</span>
+              <span id="stat-psnr-gain" class="kpi-val">+0.019</span>
+            </div>
+          </div>
+          <div class="kpi-sub">Set5 + Set14 + BSD100 · p = 4.7e-18 (PSNR) · 1.4e-27 (SSIM)</div>
+        </div>
+
+        <div class="section-label">
+          <span>Benchmark Scenes (10)</span>
+          <span style="font-family: var(--font-mono); color: var(--emerald)">Sorted by ΔPSNR</span>
+        </div>
+
+        <div id="scene-list"></div>
+      </aside>
+
+      <!-- Mode 1: 2D Split-Screen Wipe + 8x Pixel Loupe -->
+      <section id="panel-compare" class="stage-panel glass">
+        <div class="toolbar">
+          <div class="tool-group">
+            <span class="tool-lbl">Left</span>
+            <select id="select-left">
+              <option value="bicubic" selected>Bicubic (4×)</option>
+              <option value="rcan">Official RCAN (4×)</option>
+              <option value="lr">LR Input (Nearest)</option>
+              <option value="hr">Ground Truth HR</option>
+            </select>
+            <span class="tool-lbl" style="margin-left: 6px">Right</span>
+            <select id="select-right">
+              <option value="ssasr" selected>SSASR (4×)</option>
+              <option value="attn">Learned Attention Map</option>
+              <option value="residual">SSASR − RCAN Residual</option>
+              <option value="error">Error Reduction (Green = Win)</option>
+              <option value="hr">Ground Truth HR</option>
+            </select>
+          </div>
+
+          <div class="tool-group">
+            <label class="mini-slider">
+              Attn Overlay
+              <input id="slider-attn-blend" type="range" min="0" max="100" value="0" />
+              <span id="val-attn-blend">0%</span>
+            </label>
+            <label class="mini-slider">
+              Residual Gain
+              <input id="slider-res-gain" type="range" min="4" max="32" value="14" />
+              <span id="val-res-gain">14×</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="compare-stage">
+          <div id="compare-wrap" class="compare-wrap">
+            <canvas id="compare-canvas"></canvas>
+            <div id="wipe-handle" class="wipe-handle" style="left: 50%">
+              <div id="wipe-knob" class="wipe-knob" title="Drag to wipe">↔</div>
+            </div>
+            <div id="badge-left" class="corner-badge left">Bicubic (4×)</div>
+            <div id="badge-right" class="corner-badge right">SSASR (4×)</div>
+          </div>
+        </div>
+
+        <div class="loupe-dock">
+          <div class="loupe-strip">
+            <div class="loupe-box">
+              <canvas id="loupe-left" width="112" height="112"></canvas>
+              <span id="loupe-left-lbl" class="loupe-lbl">Left (8×)</span>
+            </div>
+            <div class="loupe-box highlight">
+              <canvas id="loupe-right" width="112" height="112"></canvas>
+              <span id="loupe-right-lbl" class="loupe-lbl">SSASR (8×)</span>
+            </div>
+            <div class="loupe-box">
+              <canvas id="loupe-attn" width="112" height="112"></canvas>
+              <span class="loupe-lbl">Attention (8×)</span>
+            </div>
+          </div>
+
+          <div class="scene-telemetry">
+            <div class="telem-head">
+              <span id="telem-scene-title" class="telem-title">—</span>
+              <span id="telem-lock-hint" class="telem-hint">Hover image to inspect 8× pixels · Click to lock loupe</span>
+            </div>
+            <div class="telem-cards">
+              <div class="t-card">
+                <div class="t-k">Bicubic (4×)</div>
+                <div id="t-bic-psnr" class="t-v">—</div>
+                <div id="t-bic-ssim" class="t-sub">SSIM —</div>
+              </div>
+              <div class="t-card">
+                <div class="t-k">Official RCAN</div>
+                <div id="t-rcan-psnr" class="t-v">—</div>
+                <div id="t-rcan-ssim" class="t-sub">SSIM —</div>
+              </div>
+              <div class="t-card accent">
+                <div class="t-k">SSASR (4×)</div>
+                <div id="t-ssasr-psnr" class="t-v" style="color: var(--emerald)">—</div>
+                <div id="t-ssasr-ssim" class="t-sub">—</div>
+              </div>
+              <div class="t-card">
+                <div class="t-k">Loupe Crop ΔPSNR</div>
+                <div id="t-crop-delta" class="t-v" style="color: var(--cyan)">—</div>
+                <div id="t-crop-sub" class="t-sub">32×32 local patch</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Mode 2: Three.js WebGL 3D Self-Supervised Attention Terrain -->
+      <section id="panel-terrain" class="stage-panel glass hidden">
+        <canvas id="terrain-canvas"></canvas>
+
+        <div class="terrain-top-badge glass">
+          <strong id="terrain-scene-name">Windsurfer</strong> · Elevation = Learned Self-Supervised Attention Field · Drag to orbit, scroll to zoom
+        </div>
+
+        <div class="terrain-hud glass">
+          <div class="tool-group">
+            <span class="tool-lbl">Elevation</span>
+            <button class="pill-btn active" data-hmode="attn">Attention Map</button>
+            <button class="pill-btn" data-hmode="residual">Edge Residual</button>
+            <label class="mini-slider" style="margin-left: 4px">
+              Height
+              <input id="slider-3d-height" type="range" min="0" max="3.4" step="0.05" value="1.65" />
+            </label>
+          </div>
+
+          <div class="tool-group">
+            <span class="tool-lbl">Surface</span>
+            <button class="pill-btn active" data-smode="rgb_glow">RGB + Glow</button>
+            <button class="pill-btn" data-smode="rgb">Pure RGB</button>
+            <button class="pill-btn" data-smode="inferno">Inferno Attn</button>
+            <button class="pill-btn" data-smode="error">Error Win</button>
+          </div>
+
+          <div class="tool-group">
+            <button class="pill-btn" data-cam="iso">Isometric</button>
+            <button class="pill-btn" data-cam="horizon">Horizon</button>
+            <button class="pill-btn" data-cam="top">Top-Down</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Mode 3: Live Client-Side ONNX 4x Upscaler -->
+      <section id="panel-onnx" class="stage-panel glass hidden">
+        <div class="toolbar">
+          <div class="tool-group">
+            <span style="font-weight: 600; font-size: 13px">Live Browser 4× Super-Resolution (ONNX WASM)</span>
+            <span style="font-family: var(--font-mono); font-size: 11px; color: var(--text-muted)">
+              Runs full 16.6M-param PyTorch RCAN + SSASR directly client-side (64×64 → 256×256)
+            </span>
+          </div>
+          <span id="onnx-pill" class="brand-pill" style="color: var(--cyan)">Lazy-loads ~33 MB on first run</span>
+        </div>
+
+        <div class="onnx-grid">
+          <div class="onnx-col">
+            <div class="section-label"><span>1. Choose Photo &amp; Drag 64×64 Crop</span></div>
+            <div class="upload-bar">
+              <label class="file-label" for="onnx-file-input">↑ Upload Image</label>
+              <input id="onnx-file-input" type="file" accept="image/*" />
+              <button class="pill-btn" data-sample="Set14_img_014">Zebra</button>
+              <button class="pill-btn" data-sample="BSD100_img_085">Windsurfer</button>
+              <button class="pill-btn" data-sample="BSD100_img_016">Ocelot</button>
+              <button class="pill-btn" data-sample="Set5_img_003">Butterfly</button>
+            </div>
+
+            <div class="crop-stage">
+              <canvas id="onnx-source-canvas"></canvas>
+            </div>
+
+            <div style="font-size: 11.5px; color: var(--text-muted)">
+              Click or drag on the image to position the cyan <strong>64×64</strong> low-resolution input patch, then run the full PyTorch SSASR network in WebAssembly.
+            </div>
+
+            <button id="btn-run-onnx" class="cta-btn">⚡ Run SSASR 4× in Browser (PyTorch ONNX)</button>
+            <div class="prog-wrap"><div id="onnx-prog" class="prog-fill"></div></div>
+            <div id="onnx-status-text" style="font-family: var(--font-mono); font-size: 11px; color: var(--text-muted)">
+              Ready — select any 64×64 crop and click Run.
+            </div>
+          </div>
+
+          <div class="onnx-col">
+            <div class="section-label">
+              <span>2. Live PyTorch ONNX Output (4×)</span>
+              <span id="onnx-latency-badge" style="font-family: var(--font-mono); color: var(--emerald)">—</span>
+            </div>
+
+            <div class="onnx-outputs">
+              <div class="out-tile">
+                <canvas id="onnx-out-lr" width="256" height="256" class="pixelated"></canvas>
+                <span class="out-cap">64×64 LR Input (Nearest)</span>
+              </div>
+              <div class="out-tile">
+                <canvas id="onnx-out-bic" width="256" height="256"></canvas>
+                <span class="out-cap">256×256 Bicubic (4×)</span>
+              </div>
+              <div class="out-tile hero">
+                <canvas id="onnx-out-sr" width="256" height="256"></canvas>
+                <span class="out-cap" style="color: #6ee7b7">256×256 SSASR (4× ONNX)</span>
+              </div>
+              <div class="out-tile">
+                <canvas id="onnx-out-attn" width="256" height="256"></canvas>
+                <span class="out-cap" style="color: var(--amber)">Live Learned Attention Map</span>
+              </div>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end">
+              <button id="btn-download-sr" class="pill-btn" disabled>↓ Download 256×256 SSASR PNG</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

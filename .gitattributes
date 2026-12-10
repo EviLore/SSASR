@@ -1,3 +1,5 @@
 *.ipynb linguist-vendored
 *.pdf linguist-generated=true
+notebooks/** linguist-vendored
 results/** linguist-generated=true
+docs/** linguist-vendored
