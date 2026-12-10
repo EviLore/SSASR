@@ -1,5 +1,6 @@
 # SSASR — Self-Supervised Attention for Super-Resolution
 
+[![CI](https://github.com/EviLore/SSASR/actions/workflows/ci.yml/badge.svg)](https://github.com/EviLore/SSASR/actions/workflows/ci.yml)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
 ![PyTorch 2.x](https://img.shields.io/badge/PyTorch-2.x%20(MPS%20%7C%20CUDA%20%7C%20CPU)-ee4c2c)
 ![Tests](https://img.shields.io/badge/tests-8%20passing-brightgreen)
