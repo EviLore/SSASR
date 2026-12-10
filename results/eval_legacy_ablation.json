@@ -1,0 +1,20 @@
+{
+  "Set5": {
+    "legacy_buggy_psnr": 26.840060123349367,
+    "legacy_buggy_ssim": 0.7125020638676547,
+    "legacy_v1_untrained_fixed_rcan_psnr": 31.50108558154407,
+    "legacy_v1_untrained_fixed_rcan_ssim": 0.887622432562082
+  },
+  "Set14": {
+    "legacy_buggy_psnr": 25.120717213773386,
+    "legacy_buggy_ssim": 0.6226783316171062,
+    "legacy_v1_untrained_fixed_rcan_psnr": 28.083817697517393,
+    "legacy_v1_untrained_fixed_rcan_ssim": 0.7776726304335512
+  },
+  "BSD100": {
+    "legacy_buggy_psnr": 25.163862536683514,
+    "legacy_buggy_ssim": 0.591291034211324,
+    "legacy_v1_untrained_fixed_rcan_psnr": 27.370949387176086,
+    "legacy_v1_untrained_fixed_rcan_ssim": 0.7355309972958094
+  }
+}
