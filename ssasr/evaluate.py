@@ -19,6 +19,7 @@ from ssasr.models import (
     AttentionAugmentedRCAN,
     LegacySelfSupervisedAttention,
     MultiScaleSelfSupervisedAttention,
+    SSASRv3Attention,
     load_rcan,
 )
 from ssasr.train import get_device
@@ -29,17 +30,40 @@ def load_ssasr_checkpoint(
     ckpt_path: str | Path,
     device: torch.device,
 ) -> tuple[torch.nn.Module, AttentionAugmentedRCAN, dict]:
+    # Always keep a pure unmodified official RCAN baseline for apples-to-apples comparison
     base_rcan = load_rcan(rcan_weights, scale=4, device=device, tap_groups=(3, 6))
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     arch = ckpt.get("arch", "v2")
-    if arch == "v2":
+
+    # If Stage-2 fine-tuned any RCAN suffix/tail weights, load into a separate RCAN copy
+    has_unfrozen = bool(ckpt.get("rcan_unfrozen_state_dict"))
+    model_rcan = (
+        load_rcan(rcan_weights, scale=4, device=device, tap_groups=(3, 6))
+        if has_unfrozen
+        else base_rcan
+    )
+    if has_unfrozen:
+        model_rcan.load_unfrozen_state_dict(ckpt["rcan_unfrozen_state_dict"])
+
+    if arch == "v3":
+        attn_net = SSASRv3Attention(
+            in_channels=64,
+            num_levels=4,
+            hidden_channels=ckpt.get("hidden_channels", 96),
+            window_size=ckpt.get("window_size", 8),
+            num_heads=ckpt.get("num_heads", 4),
+            use_hr_refiner=ckpt.get("use_hr_refiner", True),
+            hr_channels=ckpt.get("hr_channels", 24),
+            lr_ctx_channels=ckpt.get("lr_ctx_channels", 16),
+        )
+    elif arch == "v2":
         attn_net = MultiScaleSelfSupervisedAttention(
             in_channels=64,
             num_levels=4,
             num_refine_blocks=ckpt.get("num_refine_blocks", 4),
             hidden_channels=ckpt.get("hidden_channels", 64),
             use_hr_refiner=ckpt.get("use_hr_refiner", True),
-            hr_channels=ckpt.get("hr_channels", 24),
+            hr_channels=ckpt.get("hr_channels", 16),
         )
     elif arch == "v1":
         attn_net = LegacySelfSupervisedAttention(in_channels=64)
@@ -47,7 +71,7 @@ def load_ssasr_checkpoint(
         raise ValueError(f"Unknown arch in checkpoint: {arch}")
 
     attn_net.load_state_dict(ckpt["attention_state_dict"], strict=True)
-    model = AttentionAugmentedRCAN(base_rcan, attention_net=attn_net, freeze_base=True).to(device)
+    model = AttentionAugmentedRCAN(model_rcan, attention_net=attn_net, freeze_base=True).to(device)
     model.eval()
     return base_rcan, model, ckpt
 
@@ -97,7 +121,7 @@ def save_visual_comparison(
 
     axes[2].imshow(att_img)
     axes[2].set_title(
-        f"SSASR v2 (x4)\nPSNR: {att_psnr:.2f} dB ({att_psnr-base_psnr:+.2f})\n"
+        f"SSASR (x4)\nPSNR: {att_psnr:.2f} dB ({att_psnr-base_psnr:+.2f})\n"
         f"SSIM: {att_ssim:.4f} ({att_ssim-base_ssim:+.4f})"
     )
     axes[2].axis("off")

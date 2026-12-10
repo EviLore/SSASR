@@ -91,7 +91,13 @@ class PairedSRDataset(Dataset):
 
 
 class PatchSRDataset(Dataset):
-    """Random/grid paired patch dataset with 8x geometric augmentation."""
+    """Random paired patch dataset with 8x geometric augmentation.
+
+    Supports both preloaded RAM mode (fast for <=100 images) and streaming
+    1-image-LRU mode (`preload=False`, <50 MB RAM for 800+ full 2K DIV2K images).
+    Samples are ordered by image index so sequential extraction reads each PNG
+    from disk exactly once.
+    """
 
     def __init__(
         self,
@@ -101,30 +107,58 @@ class PatchSRDataset(Dataset):
         patches_per_image: int = 32,
         augment: bool = True,
         seed: int = 42,
+        preload: bool = False,
     ) -> None:
+        self.pairs = pairs
         self.scale = scale
         self.lr_patch_size = lr_patch_size
         self.augment = augment
+        self.preload = preload
 
-        # Preload images into RAM (90 DIV2K valid images fit comfortably or load on demand)
-        self.images: list[tuple[torch.Tensor, torch.Tensor]] = []
-        for lr_path, hr_path, _ in pairs:
-            lr = _load_rgb_tensor_255(lr_path)
-            hr = _load_rgb_tensor_255(hr_path)
-            _, h_lr, w_lr = lr.shape
-            hr = hr[:, : h_lr * scale, : w_lr * scale]
-            self.images.append((lr, hr))
+        self.images: list[tuple[torch.Tensor, torch.Tensor]] | None = None
+        self._cache_idx: int = -1
+        self._cache_pair: tuple[torch.Tensor, torch.Tensor] | None = None
 
-        # Deterministic patch sampling table for reproducibility
         rng = random.Random(seed)
         self.samples: list[tuple[int, int, int, int]] = []
-        for img_idx, (lr, _) in enumerate(self.images):
-            _, h_lr, w_lr = lr.shape
-            for _ in range(patches_per_image):
-                top = rng.randint(0, h_lr - lr_patch_size)
-                left = rng.randint(0, w_lr - lr_patch_size)
-                aug_code = rng.randint(0, 7) if augment else 0
-                self.samples.append((img_idx, top, left, aug_code))
+
+        if preload:
+            self.images = []
+            for img_idx, (lr_path, hr_path, _) in enumerate(pairs):
+                lr, hr = self._load_pair(lr_path, hr_path)
+                self.images.append((lr, hr))
+                _, h_lr, w_lr = lr.shape
+                for _ in range(patches_per_image):
+                    top = rng.randint(0, h_lr - lr_patch_size)
+                    left = rng.randint(0, w_lr - lr_patch_size)
+                    aug_code = rng.randint(0, 7) if augment else 0
+                    self.samples.append((img_idx, top, left, aug_code))
+        else:
+            # Read only image headers (O(1) memory, instant) to sample valid crop coords
+            for img_idx, (lr_path, _, _) in enumerate(pairs):
+                with Image.open(lr_path) as im:
+                    w_lr, h_lr = im.size
+                for _ in range(patches_per_image):
+                    top = rng.randint(0, h_lr - lr_patch_size)
+                    left = rng.randint(0, w_lr - lr_patch_size)
+                    aug_code = rng.randint(0, 7) if augment else 0
+                    self.samples.append((img_idx, top, left, aug_code))
+
+    def _load_pair(self, lr_path: Path, hr_path: Path) -> tuple[torch.Tensor, torch.Tensor]:
+        lr = _load_rgb_tensor_255(lr_path)
+        hr = _load_rgb_tensor_255(hr_path)
+        _, h_lr, w_lr = lr.shape
+        hr = hr[:, : h_lr * self.scale, : w_lr * self.scale]
+        return lr, hr
+
+    def _get_image_pair(self, img_idx: int) -> tuple[torch.Tensor, torch.Tensor]:
+        if self.images is not None:
+            return self.images[img_idx]
+        if self._cache_idx != img_idx or self._cache_pair is None:
+            lr_path, hr_path, _ = self.pairs[img_idx]
+            self._cache_pair = self._load_pair(lr_path, hr_path)
+            self._cache_idx = img_idx
+        return self._cache_pair
 
     def __len__(self) -> int:
         return len(self.samples)
@@ -141,7 +175,7 @@ class PatchSRDataset(Dataset):
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
         img_idx, top, left, aug_code = self.samples[idx]
-        lr, hr = self.images[img_idx]
+        lr, hr = self._get_image_pair(img_idx)
         ps = self.lr_patch_size
         s = self.scale
 

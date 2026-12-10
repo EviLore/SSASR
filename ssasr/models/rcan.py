@@ -246,6 +246,73 @@ class RCANFeatureExtractor(nn.Module):
         body_feat = cur
         return head_feat, tapped_feats, body_feat
 
+    def extract_prefix(
+        self, x: torch.Tensor, split_group_idx: int = 8
+    ) -> tuple[torch.Tensor, list[torch.Tensor], torch.Tensor]:
+        """Run frozen prefix (`sub_mean -> head -> body[:split_group_idx]`).
+
+        Allows fast Stage-2 joint fine-tuning of `body[split_group_idx:]` and
+        `tail` while keeping the first 80% of RCAN cached and frozen.
+        """
+        assert all(g < split_group_idx for g in self.tap_groups), (
+            f"All tap_groups {self.tap_groups} must be < split_group_idx ({split_group_idx})"
+        )
+        x = self.rcan.sub_mean(x)
+        head_feat = self.rcan.head(x)
+        cur = head_feat
+        tapped_feats: list[torch.Tensor] = []
+        tap_set = set(self.tap_groups)
+        for idx in range(split_group_idx):
+            cur = self.rcan.body[idx](cur)
+            if idx in tap_set:
+                tapped_feats.append(cur)
+        return head_feat, tapped_feats, cur
+
+    def forward_suffix(
+        self, split_feat: torch.Tensor, split_group_idx: int = 8
+    ) -> torch.Tensor:
+        """Run trainable suffix `body[split_group_idx:]` (e.g. RG 8, RG 9, body.10)."""
+        cur = split_feat
+        for idx in range(split_group_idx, len(self.rcan.body)):
+            cur = self.rcan.body[idx](cur)
+        return cur
+
+    def set_unfrozen_tail(self, unfreeze_last_n_groups: int = 0, unfreeze_tail: bool = False) -> list[nn.Parameter]:
+        """Freeze entire RCAN, then selectively unfreeze top ResidualGroups and/or tail."""
+        for p in self.rcan.parameters():
+            p.requires_grad_(False)
+
+        unfrozen: list[nn.Parameter] = []
+        if unfreeze_last_n_groups > 0:
+            split_idx = self.rcan.n_resgroups - unfreeze_last_n_groups
+            for idx in range(split_idx, len(self.rcan.body)):
+                for p in self.rcan.body[idx].parameters():
+                    p.requires_grad_(True)
+                    unfrozen.append(p)
+        if unfreeze_tail:
+            for p in self.rcan.tail.parameters():
+                p.requires_grad_(True)
+                unfrozen.append(p)
+        return unfrozen
+
+    def unfrozen_state_dict(self) -> dict[str, torch.Tensor]:
+        """Return state dict entries for only the unfrozen (fine-tuned) RCAN parameters."""
+        return {
+            name: param.detach().cpu().clone()
+            for name, param in self.rcan.named_parameters()
+            if param.requires_grad
+        }
+
+    def load_unfrozen_state_dict(self, partial_sd: dict[str, torch.Tensor]) -> None:
+        """Load partially fine-tuned RCAN weights into matching parameters."""
+        if not partial_sd:
+            return
+        cur_sd = self.rcan.state_dict()
+        for k, v in partial_sd.items():
+            if k not in cur_sd:
+                raise KeyError(f"Unknown RCAN parameter in checkpoint: {k}")
+            cur_sd[k].copy_(v)
+
     def complete_sr(
         self, head_feat: torch.Tensor, body_feat: torch.Tensor
     ) -> torch.Tensor:
