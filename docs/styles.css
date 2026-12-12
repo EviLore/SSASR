@@ -738,6 +738,10 @@ select:focus {
   #workspace {
     grid-template-columns: 235px 1fr;
   }
+  .section-label {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
   .telem-cards {
     grid-template-columns: repeat(2, 1fr);
   }

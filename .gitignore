@@ -6,7 +6,7 @@ __pycache__/
 *.egg-info/
 .DS_Store
 weights/
-data/
+/data/
 checkpoints/
 runs/
 *.pt

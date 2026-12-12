@@ -506,7 +506,7 @@ function switchMode(mode) {
   el.panelOnnx.classList.toggle('hidden', mode !== 'onnx');
 
   terrain.setActive(mode === 'terrain');
-  if (mode === 'onnx' && !state.onnxSourceImg && state.data) {
+  if (mode === 'onnx' && !state.onnxSourceImg) {
     loadOnnxSample('Set14_img_014');
   }
 }
@@ -650,7 +650,12 @@ function bindEvents() {
 }
 
 async function init() {
+  bindEvents();
+
   const resp = await fetch('./data/scenes.json');
+  if (!resp.ok) {
+    throw new Error(`Failed to load ./data/scenes.json (HTTP ${resp.status})`);
+  }
   state.data = await resp.json();
 
   const s = state.data.summary;
@@ -678,7 +683,6 @@ async function init() {
     btn.addEventListener('click', () => selectScene(Number(btn.dataset.sidx)));
   });
 
-  bindEvents();
   await selectScene(0);
 }
 
